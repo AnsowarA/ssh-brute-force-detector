@@ -24,11 +24,14 @@ class ReputationResult:
     total_reports: int
 
 
+_NETWORK_TIMEOUT_SECONDS = 10
+
+
 def _default_fetch(url: str, api_key: str) -> bytes:
     request = urllib.request.Request(
         url, headers={"Key": api_key, "Accept": "application/json"}
     )
-    with urllib.request.urlopen(request) as response:
+    with urllib.request.urlopen(request, timeout=_NETWORK_TIMEOUT_SECONDS) as response:
         return response.read()
 
 

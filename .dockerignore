@@ -2,3 +2,9 @@
 __pycache__
 screenshots
 *.egg-info
+.env
+.env.*
+.superpowers
+.pytest_cache
+.mypy_cache
+docs

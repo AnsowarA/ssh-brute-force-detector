@@ -26,7 +26,11 @@ from ssh_brute_force_detector.detector import (
     LoginEvent,
     parse_line,
 )
-from ssh_brute_force_detector.escalation import EscalationTracker, Tier
+from ssh_brute_force_detector.escalation import (
+    EscalationConfig,
+    EscalationTracker,
+    Tier,
+)
 from ssh_brute_force_detector.firewall import FirewallResponder
 from ssh_brute_force_detector.notify import EmailNotifier, Notifier, SlackNotifier
 from ssh_brute_force_detector.reputation import AbuseIPDBClient
@@ -94,28 +98,10 @@ def handle_event(
     if tier is None:
         return
 
-    reputation_line = ""
-    if reputation_client is not None:
-        try:
-            result = reputation_client.check(event.ip)
-        except Exception as exc:  # noqa: BLE001 - reputation lookup is best-effort
-            print(f"[WARN] reputation lookup failed for {event.ip}: {exc}")
-        else:
-            reputation_line = (
-                f" AbuseIPDB score: {result.abuse_score}/100 "
-                f"({result.total_reports} reports)."
-            )
-
-    subject = f"{tier.name} {event.ip}"
-    body = f"{count} failed logins from {event.ip} in the current window.{reputation_line}"
-    print(f"[{tier.name}] {body}")
-
-    for notifier in notifiers:
-        try:
-            notifier.send(subject, body)
-        except Exception as exc:  # noqa: BLE001 - one bad notifier must not break the others or the loop
-            print(f"[WARN] notifier failed: {exc}")
-
+    # Act first: a stalled Slack/email/AbuseIPDB call must never delay or
+    # skip the actual block. The action's outcome is folded into the alert
+    # text below so a dry run never reads as if it were enforced.
+    action = None
     if tier == Tier.BLOCK:
         alert = Alert(
             ip=event.ip,
@@ -124,7 +110,46 @@ def handle_event(
             window_end=event.timestamp,
             usernames=(event.username,),
         )
-        action = responder.respond(alert, execute=execute, now=moment)
+        try:
+            action = responder.respond(alert, execute=execute, now=moment)
+        except Exception as exc:  # noqa: BLE001 - a firewall failure must not crash the loop
+            print(f"[WARN] firewall action failed for {event.ip}: {type(exc).__name__}")
+
+    reputation_line = ""
+    if reputation_client is not None:
+        try:
+            result = reputation_client.check(event.ip)
+        except Exception as exc:  # noqa: BLE001 - reputation lookup is best-effort
+            print(f"[WARN] reputation lookup failed for {event.ip}: {type(exc).__name__}")
+        else:
+            reputation_line = (
+                f" AbuseIPDB score: {result.abuse_score}/100 "
+                f"({result.total_reports} reports)."
+            )
+
+    action_line = ""
+    if tier == Tier.BLOCK:
+        if action is None:
+            action_line = " Firewall action FAILED — block the IP manually."
+        elif action.executed:
+            action_line = " IP blocked."
+        else:
+            action_line = " Dry run: not blocked (pass --execute to block)."
+
+    subject = f"{tier.name} {event.ip}"
+    body = (
+        f"{count} failed logins from {event.ip} in the current window."
+        f"{reputation_line}{action_line}"
+    )
+    print(f"[{tier.name}] {body}")
+
+    for notifier in notifiers:
+        try:
+            notifier.send(subject, body)
+        except Exception as exc:  # noqa: BLE001 - one bad notifier must not break the others or the loop
+            print(f"[WARN] notifier failed: {type(exc).__name__}")
+
+    if action is not None:
         status = "BLOCKED" if action.executed else "would block"
         print(f"[ALERT] {status}: {action.reason}")
         print(f"        command: {' '.join(action.command)}")
@@ -133,9 +158,32 @@ def handle_event(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sshguard", description=__doc__)
     parser.add_argument("--log-file", type=Path, default=Path("/var/log/auth.log"))
-    parser.add_argument("--threshold", type=int, default=5, help="Failed logins before the legacy single alert.")
+    parser.add_argument(
+        "--threshold",
+        type=int,
+        default=5,
+        help="Failed logins before the sliding-window counter starts a new "
+        "streak (detector.py bookkeeping only — does not drive blocking; "
+        "use --block-at for that).",
+    )
     parser.add_argument("--window-minutes", type=float, default=10.0)
     parser.add_argument("--whitelist", nargs="*", default=[], help="IPs never to block.")
+    parser.add_argument("--warn-at", type=int, default=EscalationConfig().warn_at, help="Failures before WARN.")
+    parser.add_argument(
+        "--rate-limit-at",
+        type=int,
+        default=EscalationConfig().rate_limit_at,
+        help="Failures before RATE_LIMIT.",
+    )
+    parser.add_argument(
+        "--block-at", type=int, default=EscalationConfig().block_at, help="Failures before BLOCK."
+    )
+    parser.add_argument(
+        "--cooldown-minutes",
+        type=float,
+        default=EscalationConfig().cooldown.total_seconds() / 60,
+        help="Minutes of no new failures before an IP de-escalates back to NONE.",
+    )
     parser.add_argument(
         "--execute",
         action="store_true",
@@ -148,8 +196,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read whatever is currently in the file once, then exit, "
         "instead of polling forever. Used for demos and tests.",
     )
+    parser.add_argument(
+        "--from-start",
+        action="store_true",
+        help="In continuous (non --once) mode, process lines already in "
+        "the file instead of only new ones. Off by default so restarting "
+        "a long-running watch doesn't re-alert on, or re-block, old log "
+        "lines; --once always reads from the start regardless of this flag.",
+    )
     parser.add_argument("--poll-seconds", type=float, default=1.0)
     return parser
+
+
+def build_escalation_config_from_args(args: argparse.Namespace) -> EscalationConfig:
+    return EscalationConfig(
+        warn_at=args.warn_at,
+        rate_limit_at=args.rate_limit_at,
+        block_at=args.block_at,
+        cooldown=timedelta(minutes=args.cooldown_minutes),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -163,9 +228,9 @@ def main(argv: list[str] | None = None) -> int:
             whitelist=frozenset(args.whitelist),
         )
     )
-    tracker = EscalationTracker()
+    tracker = EscalationTracker(config=build_escalation_config_from_args(args))
     responder = FirewallResponder()
-    tailer = LogTailer(args.log_file)
+    tailer = LogTailer(args.log_file, start_at_end=not args.once and not args.from_start)
     notifiers = build_notifiers_from_env(env)
     reputation_client = build_reputation_client_from_env(env)
 

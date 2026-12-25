@@ -43,3 +43,15 @@ def test_detects_rotation_and_restarts(tmp_path):
 def test_missing_file_returns_no_lines(tmp_path):
     tailer = LogTailer(tmp_path / "does-not-exist.log")
     assert tailer.read_new_lines() == []
+
+
+def test_start_at_end_skips_lines_already_in_the_file(tmp_path):
+    path = tmp_path / "auth.log"
+    path.write_text("old1\nold2\n")
+    tailer = LogTailer(path, start_at_end=True)
+
+    assert tailer.read_new_lines() == []
+
+    with path.open("a") as f:
+        f.write("new1\n")
+    assert tailer.read_new_lines() == ["new1"]

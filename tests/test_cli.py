@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ssh_brute_force_detector.cli import (
+    build_escalation_config_from_args,
     build_notifiers_from_env,
+    build_parser,
     build_reputation_client_from_env,
     handle_event,
 )
@@ -10,7 +12,7 @@ from ssh_brute_force_detector.detector import (
     DetectorConfig,
     LoginEvent,
 )
-from ssh_brute_force_detector.escalation import EscalationTracker
+from ssh_brute_force_detector.escalation import EscalationConfig, EscalationTracker
 from ssh_brute_force_detector.firewall import FirewallResponder
 
 
@@ -119,3 +121,84 @@ def test_block_tier_calls_firewall_responder():
         )
 
     assert executed  # the fake firewall command ran
+
+
+def test_firewall_failure_does_not_raise_and_still_alerts():
+    class RaisingResponder:
+        def respond(self, alert, *, execute, now=None):
+            raise FileNotFoundError("iptables: not found")
+
+    sent = []
+
+    class RecordingNotifier:
+        def send(self, subject: str, body: str) -> None:
+            sent.append((subject, body))
+
+    detector = BruteForceDetector(DetectorConfig(threshold=1000))
+    tracker = EscalationTracker()
+    now = datetime(2026, 1, 5, 10, 0, 0)
+
+    for i in range(10):  # cross block_at (default 10)
+        event = LoginEvent(now, "9.9.9.9", "root", False, False)
+        handle_event(
+            event, detector, tracker, RaisingResponder(),
+            notifiers=[RecordingNotifier()], reputation_client=None, execute=True, now=now,
+        )
+
+    # No exception raised, and the BLOCK alert still went out despite the
+    # firewall call failing.
+    assert any(subject.startswith("BLOCK") for subject, _ in sent)
+
+
+def test_exception_messages_are_not_leaked_to_notifications_or_stdout(capsys):
+    class RaisingNotifier:
+        def send(self, subject: str, body: str) -> None:
+            raise ConnectionError("secret-token-abc123 rejected")
+
+    detector = BruteForceDetector(DetectorConfig())
+    tracker = EscalationTracker()
+    responder = FirewallResponder(runner=lambda argv: None)
+    now = datetime(2026, 1, 5, 10, 0, 0)
+
+    for i in range(3):  # cross warn_at
+        event = LoginEvent(now, "9.9.9.9", "root", False, False)
+        handle_event(
+            event, detector, tracker, responder,
+            notifiers=[RaisingNotifier()], reputation_client=None, execute=False, now=now,
+        )
+
+    assert "secret-token-abc123" not in capsys.readouterr().out
+
+
+def test_block_alert_says_dry_run_when_not_executed():
+    sent = []
+
+    class RecordingNotifier:
+        def send(self, subject: str, body: str) -> None:
+            sent.append((subject, body))
+
+    detector = BruteForceDetector(DetectorConfig(threshold=1000))
+    tracker = EscalationTracker()
+    responder = FirewallResponder(runner=lambda argv: None)
+    now = datetime(2026, 1, 5, 10, 0, 0)
+
+    for i in range(10):
+        event = LoginEvent(now, "9.9.9.9", "root", False, False)
+        handle_event(
+            event, detector, tracker, responder,
+            notifiers=[RecordingNotifier()], reputation_client=None, execute=False, now=now,
+        )
+
+    block_body = next(body for subject, body in sent if subject.startswith("BLOCK"))
+    assert "dry run" in block_body.lower() or "not blocked" in block_body.lower()
+
+
+def test_build_escalation_config_from_args_uses_cli_flags():
+    args = build_parser().parse_args(
+        ["--warn-at", "1", "--rate-limit-at", "2", "--block-at", "4", "--cooldown-minutes", "5"]
+    )
+    config = build_escalation_config_from_args(args)
+
+    assert config == EscalationConfig(
+        warn_at=1, rate_limit_at=2, block_at=4, cooldown=timedelta(minutes=5)
+    )

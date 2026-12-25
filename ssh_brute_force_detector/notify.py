@@ -13,11 +13,16 @@ from __future__ import annotations
 
 import json
 import smtplib
+import ssl
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import Protocol
+
+# A hung endpoint with no timeout would otherwise stall the poll loop
+# forever (the socket default is to block indefinitely).
+_NETWORK_TIMEOUT_SECONDS = 10
 
 
 class Notifier(Protocol):
@@ -28,7 +33,7 @@ def _default_slack_transport(url: str, payload_bytes: bytes) -> None:
     request = urllib.request.Request(
         url, data=payload_bytes, headers={"Content-Type": "application/json"}
     )
-    urllib.request.urlopen(request)
+    urllib.request.urlopen(request, timeout=_NETWORK_TIMEOUT_SECONDS)
 
 
 @dataclass
@@ -44,8 +49,8 @@ class SlackNotifier:
 def _default_smtp_transport(
     host: str, port: int, username: str, password: str, message: EmailMessage
 ) -> None:
-    with smtplib.SMTP(host, port) as smtp:
-        smtp.starttls()
+    with smtplib.SMTP(host, port, timeout=_NETWORK_TIMEOUT_SECONDS) as smtp:
+        smtp.starttls(context=ssl.create_default_context())
         smtp.login(username, password)
         smtp.send_message(message)
 
