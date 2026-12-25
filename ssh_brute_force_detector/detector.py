@@ -154,6 +154,10 @@ class BruteForceDetector:
             )
         return None
 
+    def current_count(self, ip: str) -> int:
+        """Failures currently inside the sliding window for ip (0 if none)."""
+        return len(self._failures.get(ip, ()))
+
     def feed_lines(self, lines: list[str]) -> list[Alert]:
         """Parse and feed a batch of raw log lines; return every alert raised."""
         alerts: list[Alert] = []
