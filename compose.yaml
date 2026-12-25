@@ -1,0 +1,8 @@
+services:
+  lab:
+    build: .
+    image: ssh-brute-force-lab
+    volumes:
+      - logs:/var/log
+volumes:
+  logs:

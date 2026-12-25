@@ -1,0 +1,25 @@
+[project]
+name = "ssh-brute-force-detector"
+version = "0.1.0"
+description = "Detect SSH brute-force attacks from auth logs; dry-run firewall response by default."
+requires-python = ">=3.11"
+license = {text = "AGPL-3.0-or-later"}
+
+[project.scripts]
+sshguard = "ssh_brute_force_detector.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+addopts = "-v --tb=short"
+
+[tool.setuptools]
+packages = ["ssh_brute_force_detector"]
+
+[tool.ruff.lint]
+# EXE002 flags every file as "executable with no shebang": on this NTFS
+# checkout, git-bash marks all files +x, which is a filesystem quirk,
+# not a real permissions problem (git itself tracks no execute bit here).
+ignore = ["EXE002"]
