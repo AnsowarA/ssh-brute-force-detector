@@ -2,6 +2,9 @@ services:
   lab:
     build: .
     image: ssh-brute-force-lab
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - logs:/var/log
 volumes:

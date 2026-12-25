@@ -17,9 +17,16 @@ from pathlib import Path
 
 @dataclass
 class LogTailer:
-    """Tracks read position in one log file across rotation."""
+    """Tracks read position in one log file across rotation.
+
+    start_at_end=True skips whatever is already in the file on the first
+    read, so restarting a long-running watch doesn't re-process (and
+    re-alert on) old log lines. The default, False, reads everything
+    from byte 0, which is what a one-shot `--once` run wants.
+    """
 
     path: Path
+    start_at_end: bool = False
     _inode: int | None = None
     _offset: int = 0
 
@@ -28,6 +35,11 @@ class LogTailer:
         try:
             stat = self.path.stat()
         except FileNotFoundError:
+            return []
+
+        if self._inode is None and self.start_at_end:
+            self._inode = stat.st_ino
+            self._offset = stat.st_size
             return []
 
         if self._inode is not None and (stat.st_ino != self._inode or stat.st_size < self._offset):
