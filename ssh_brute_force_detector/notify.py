@@ -28,7 +28,7 @@ def _default_slack_transport(url: str, payload_bytes: bytes) -> None:
     request = urllib.request.Request(
         url, data=payload_bytes, headers={"Content-Type": "application/json"}
     )
-    urllib.request.urlopen(request)  # noqa: S310 - webhook URL is operator-supplied
+    urllib.request.urlopen(request)
 
 
 @dataclass

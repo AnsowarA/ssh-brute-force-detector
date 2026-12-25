@@ -28,7 +28,7 @@ def _default_fetch(url: str, api_key: str) -> bytes:
     request = urllib.request.Request(
         url, headers={"Key": api_key, "Accept": "application/json"}
     )
-    with urllib.request.urlopen(request) as response:  # noqa: S310 - AbuseIPDB's own API
+    with urllib.request.urlopen(request) as response:
         return response.read()
 
 

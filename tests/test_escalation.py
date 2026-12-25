@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta
 
-from ssh_brute_force_detector.escalation import EscalationConfig, EscalationTracker, Tier
+from ssh_brute_force_detector.escalation import (
+    EscalationConfig,
+    EscalationTracker,
+    Tier,
+)
 
 NOW = datetime(2026, 1, 5, 10, 0, 0)
 CFG = EscalationConfig(warn_at=3, rate_limit_at=5, block_at=10, cooldown=timedelta(minutes=30))
@@ -34,7 +38,11 @@ def test_tick_deescalates_after_cooldown_and_allows_warn_again():
 
 
 def test_current_count_reflects_sliding_window():
-    from ssh_brute_force_detector.detector import BruteForceDetector, DetectorConfig, LoginEvent
+    from ssh_brute_force_detector.detector import (
+        BruteForceDetector,
+        DetectorConfig,
+        LoginEvent,
+    )
 
     d = BruteForceDetector(DetectorConfig())
     d.feed(LoginEvent(NOW, "1.2.3.4", "root", False, False))
