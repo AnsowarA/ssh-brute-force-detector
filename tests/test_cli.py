@@ -6,6 +6,7 @@ from ssh_brute_force_detector.cli import (
     build_parser,
     build_reputation_client_from_env,
     handle_event,
+    main,
 )
 from ssh_brute_force_detector.detector import (
     BruteForceDetector,
@@ -202,3 +203,31 @@ def test_build_escalation_config_from_args_uses_cli_flags():
     assert config == EscalationConfig(
         warn_at=1, rate_limit_at=2, block_at=4, cooldown=timedelta(minutes=5)
     )
+
+
+def test_main_once_blocks_at_block_at_not_legacy_threshold(tmp_path, monkeypatch, capsys):
+    # Regression guard: --threshold must not silently control blocking.
+    # Only --block-at (default 10) should.
+    for key in (
+        "SLACK_WEBHOOK_URL", "ABUSEIPDB_API_KEY", "SMTP_HOST", "SMTP_USERNAME",
+        "SMTP_APP_PASSWORD", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    log_file = tmp_path / "auth.log"
+    log_file.write_text(
+        "\n".join(
+            f"Jan  5 10:00:0{i} host sshd[1]: Failed password for root from 9.9.9.9 port 4{i:03d} ssh2"
+            for i in range(6)
+        )
+        + "\n"
+    )
+
+    main(["--log-file", str(log_file), "--once", "--threshold", "3"])
+    out = capsys.readouterr().out
+
+    # 6 failures: crosses warn_at(3) and rate_limit_at(5), not block_at(10).
+    assert "[WARN]" in out
+    assert "[RATE_LIMIT]" in out
+    assert "[BLOCK]" not in out
+    assert "[ALERT]" not in out
